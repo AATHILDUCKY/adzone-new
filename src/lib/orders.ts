@@ -125,6 +125,16 @@ export function getInvoiceChangeAmount(order: Pick<OrderInvoice, "total" | "paid
   return Math.max(0, Number((order.paidAmount - order.total).toFixed(2)));
 }
 
+export function getOrderPaymentMethod(
+  order: Pick<OrderInvoice, "total" | "paidAmount" | "paymentMethod">,
+) {
+  if (getInvoiceDueAmount(order) > 0) {
+    return "CREDIT";
+  }
+
+  return order.paymentMethod === "CARD" ? "CREDIT" : order.paymentMethod;
+}
+
 export function getInvoiceLineSummary(item: OrderInvoiceItem) {
   if (item.width && item.height) {
     return `${item.width}ft x ${item.height}ft`;
@@ -147,6 +157,7 @@ export function buildInvoiceMarkup(order: OrderInvoice, shopProfile: ShopProfile
   const totalDiscount = getInvoiceTotalDiscount(order);
   const dueAmount = getInvoiceDueAmount(order);
   const changeAmount = getInvoiceChangeAmount(order);
+  const displayedPaymentMethod = getOrderPaymentMethod(order);
 
   const rowsMarkup = order.items
     .map((item, index) => {
@@ -413,7 +424,7 @@ export function buildInvoiceMarkup(order: OrderInvoice, shopProfile: ShopProfile
 
             <div class="pay-sign">
               <div>
-                <div class="pay-title">${escapeHtml(order.paymentMethod)} PAYMENT</div>
+                <div class="pay-title">${escapeHtml(displayedPaymentMethod)} ${dueAmount > 0 ? "SALE" : "PAYMENT"}</div>
               </div>
             </div>
 

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import InvoiceModal from "../components/InvoiceModal";
 import { useShopProfile } from "../components/ShopProfileProvider";
 import { apiFetch, cn } from "../lib/utils";
-import { formatCurrency, printOrderInvoice, type OrderInvoice, type OrderListEntry } from "../lib/orders";
+import { formatCurrency, getOrderPaymentMethod, printOrderInvoice, type OrderInvoice, type OrderListEntry } from "../lib/orders";
 
 type CustomerDetails = {
   id: string;
@@ -218,7 +218,7 @@ export default function CustomerHistory() {
                 </div>
                 <div>
                   <p className="text-xs uppercase tracking-[0.14em] text-zinc-400">Payment</p>
-                  <p className="mt-1 text-sm font-semibold text-zinc-700">{order.paymentMethod}</p>
+                  <p className="mt-1 text-sm font-semibold text-zinc-700">{getOrderPaymentMethod(order)}</p>
                 </div>
                 <div>
                   <p className="text-xs uppercase tracking-[0.14em] text-zinc-400">Items</p>

@@ -682,6 +682,7 @@ export default function POS() {
   const total = subtotal - discount;
   const parsedPaidAmount = Number(paidAmount || 0);
   const isUnderpaid = parsedPaidAmount < total;
+  const effectivePaymentMethod = isUnderpaid ? "CREDIT" : paymentMethod;
   const pendingAmount = Math.max(0, Number((total - parsedPaidAmount).toFixed(2)));
   const changeAmount = Math.max(0, Number((parsedPaidAmount - total).toFixed(2)));
   const cartProfitBeforeDiscount = cart.reduce((sum, item) => {
@@ -738,6 +739,22 @@ export default function POS() {
 
     setPaidAmount(total.toFixed(2));
   }, [cart.length, total]);
+
+  useEffect(() => {
+    if (cart.length === 0) {
+      setPaymentMethod("CASH");
+      return;
+    }
+
+    if (isUnderpaid) {
+      setPaymentMethod("CREDIT");
+      return;
+    }
+
+    // A fully paid order is no longer customer debt. Return to the safest
+    // default if Credit had been selected automatically.
+    setPaymentMethod((currentMethod) => currentMethod === "CREDIT" ? "CASH" : currentMethod);
+  }, [cart.length, isUnderpaid]);
 
   const openCheckoutConfirmation = () => {
     if (cart.length === 0) {
@@ -830,7 +847,7 @@ export default function POS() {
           })),
           discount,
           paidAmount: parsedPaidAmount,
-          paymentMethod,
+          paymentMethod: effectivePaymentMethod,
           customerId: selectedCustomerId || null,
         }),
       });
@@ -839,6 +856,7 @@ export default function POS() {
       setPrintPromptOrder(sale);
       setCart([]);
       setDiscount(0);
+      setPaymentMethod("CASH");
       setSelectedCustomerId("");
       setIsCheckoutConfirmOpen(false);
       void loadPosData();
@@ -1278,7 +1296,7 @@ export default function POS() {
             <div className="grid grid-cols-3 gap-2">
               {[
                 { id: "CASH", icon: Banknote },
-                { id: "CARD", icon: CreditCard },
+                { id: "CREDIT", icon: CreditCard },
                 { id: "BANK", icon: Wallet },
               ].map((method) => {
                 const Icon = method.icon;
@@ -1286,11 +1304,14 @@ export default function POS() {
                   <button
                     key={method.id}
                     onClick={() => setPaymentMethod(method.id)}
+                    disabled={method.id === "CREDIT" && !isUnderpaid}
+                    title={method.id === "CREDIT" && !isUnderpaid ? "Credit is selected automatically when an amount is due" : undefined}
                     className={cn(
                       "flex flex-col items-center justify-center rounded-xl border py-2.5 transition-all",
                       paymentMethod === method.id
                         ? "border-orange-600 bg-orange-600 text-white shadow-lg shadow-orange-200"
                         : "border-zinc-200 bg-white text-zinc-500 hover:border-zinc-300",
+                      method.id === "CREDIT" && !isUnderpaid && "cursor-not-allowed opacity-50",
                     )}
                   >
                     <Icon size={18} />
@@ -1914,7 +1935,7 @@ export default function POS() {
               </div>
               <div className="flex items-center justify-between text-sm text-zinc-600">
                 <span>Payment Method</span>
-                <span className="font-semibold text-zinc-900">{paymentMethod}</span>
+                <span className="font-semibold text-zinc-900">{effectivePaymentMethod}</span>
               </div>
               <div className="flex items-center justify-between text-sm text-zinc-600">
                 <span>Paid</span>

@@ -1094,7 +1094,37 @@ async function syncLowStockAlerts(client: any = prisma) {
 }
 
 async function ensureInventoryMetaSchema() {
-  // Prisma owns the schema now; `npm run db:push` creates and updates tables for PostgreSQL.
+  // `unitCost` was added after existing installations had already created this
+  // table. Keep startup backward-compatible so dashboard/report queries do not
+  // fail before an operator has had a chance to run `prisma db push`.
+  await prisma.$executeRaw`
+    ALTER TABLE "InventoryTransaction"
+    ADD COLUMN IF NOT EXISTS "unitCost" DOUBLE PRECISION
+  `;
+}
+
+async function ensurePaymentHistorySchema() {
+  // Additive startup migration for installations that have not run
+  // `prisma db push` yet. The Prisma schema remains the canonical definition.
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "SalePayment" (
+      "id" TEXT PRIMARY KEY,
+      "saleId" TEXT NOT NULL REFERENCES "Sale"("id") ON DELETE CASCADE,
+      "amount" DOUBLE PRECISION NOT NULL,
+      "method" TEXT NOT NULL,
+      "balanceAfter" DOUBLE PRECISION NOT NULL,
+      "receivedById" TEXT NOT NULL REFERENCES "User"("id") ON DELETE RESTRICT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "SalePayment_saleId_createdAt_idx"
+    ON "SalePayment"("saleId", "createdAt")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "SalePayment_receivedById_createdAt_idx"
+    ON "SalePayment"("receivedById", "createdAt")
+  `);
 }
 
 async function doesColumnExist(tableName: string, columnName: string) {
@@ -1303,6 +1333,7 @@ function sanitizeSaleItems(items: Record<string, unknown>[]) {
 export async function createApp() {
   await prisma.$connect();
   await ensureInventoryMetaSchema();
+  await ensurePaymentHistorySchema();
   await ensureLengthUnitsStoredAsFeet();
   await ensureBannerRollStockStoredInFeet();
   await ensureAdminUser(prisma);
@@ -2396,7 +2427,7 @@ export async function createApp() {
 
       const discount = asNumber(req.body?.discount, { field: "Discount", min: 0, optional: true }) ?? 0;
       const paidAmount = asNumber(req.body?.paidAmount, { field: "Paid amount", min: 0 })!;
-      const paymentMethod = ensurePaymentMethod(req.body?.paymentMethod);
+      const requestedPaymentMethod = ensurePaymentMethod(req.body?.paymentMethod);
       const customerId = asString(req.body?.customerId, { field: "Customer", optional: true });
 
       if (customerId) {
@@ -2557,6 +2588,9 @@ export async function createApp() {
       }
 
       const balance = Number((paidAmount - total).toFixed(2));
+      // Credit describes an outstanding customer debt, so enforce it at the
+      // API boundary even if an older or stale client submits another method.
+      const paymentMethod = paidAmount < total ? "CREDIT" : requestedPaymentMethod === "CREDIT" ? "CASH" : requestedPaymentMethod;
 
       const saleResult = await prisma.$transaction(async (tx) => {
         const invoiceNumber = await getNextInvoiceNumber(tx);
@@ -2587,6 +2621,13 @@ export async function createApp() {
           },
           include: orderDetailInclude,
         });
+
+        if (paidAmount > 0) {
+          await tx.$executeRaw`
+            INSERT INTO "SalePayment" ("id", "saleId", "amount", "method", "balanceAfter", "receivedById", "createdAt")
+            VALUES (${randomUUID()}, ${createdSale.id}, ${paidAmount}, ${paymentMethod}, ${balance}, ${authUser.id}, NOW())
+          `;
+        }
 
         const touchedProductIds = Array.from(stockDemand.keys());
         for (const [targetProductId, requiredQuantity] of stockDemand.entries()) {
@@ -2917,6 +2958,90 @@ export async function createApp() {
     }),
   );
 
+  app.get(
+    "/api/orders/:id/payments",
+    authenticate,
+    asyncHandler(async (req, res) => {
+      const orderId = asString(req.params.id, { field: "Order", min: 1 })!;
+      const order = await prisma.sale.findUnique({
+        where: { id: orderId },
+        select: {
+          id: true,
+          invoiceNumber: true,
+          total: true,
+          paidAmount: true,
+          paymentMethod: true,
+          createdAt: true,
+          customer: { select: { id: true, name: true } },
+          cashier: { select: { id: true, name: true } },
+        },
+      });
+
+      if (!order) {
+        throw new ApiError(404, "Order not found");
+      }
+
+      const paymentRows = await prisma.$queryRaw<Array<{
+        id: string;
+        amount: number;
+        method: string;
+        balanceAfter: number;
+        createdAt: Date;
+        receivedById: string;
+        receivedByName: string;
+      }>>`
+        SELECT
+          payment."id",
+          payment."amount",
+          payment."method",
+          payment."balanceAfter",
+          payment."createdAt",
+          receiver."id" AS "receivedById",
+          receiver."name" AS "receivedByName"
+        FROM "SalePayment" payment
+        INNER JOIN "User" receiver ON receiver."id" = payment."receivedById"
+        WHERE payment."saleId" = ${orderId}
+        ORDER BY payment."createdAt" ASC, payment."id" ASC
+      `;
+      const recordedAmount = paymentRows.reduce((sum, payment) => sum + payment.amount, 0);
+      const openingAmount = Math.max(0, Number((order.paidAmount - recordedAmount).toFixed(2)));
+      const openingEntry = openingAmount > 0
+        ? [{
+            id: `opening-${order.id}`,
+            amount: openingAmount,
+            method: order.paymentMethod,
+            balanceAfter: Number((openingAmount - order.total).toFixed(2)),
+            createdAt: order.createdAt,
+            receivedBy: order.cashier,
+            isOpeningEntry: true,
+          }]
+        : [];
+
+      res.json({
+        order: {
+          id: order.id,
+          invoiceNumber: order.invoiceNumber,
+          total: order.total,
+          paidAmount: order.paidAmount,
+          balanceDue: Math.max(0, Number((order.total - order.paidAmount).toFixed(2))),
+          customer: order.customer,
+        },
+        payments: [
+          ...openingEntry,
+          ...paymentRows.map((payment) => ({
+            id: payment.id,
+            amount: payment.amount,
+            method: payment.method,
+            balanceAfter: payment.balanceAfter,
+            createdAt: payment.createdAt,
+            receivedBy: { id: payment.receivedById, name: payment.receivedByName },
+            isOpeningEntry: false,
+          })),
+        ],
+      });
+    }),
+  );
+
   app.post(
     "/api/orders/:id/payments",
     authenticate,
@@ -2926,6 +3051,10 @@ export async function createApp() {
       const amount = asNumber(req.body?.amount, { field: "Amount", min: 0.01 })!;
       const paymentMethod = req.body?.paymentMethod ? ensurePaymentMethod(req.body?.paymentMethod) : undefined;
       const authUser = (req as AuthenticatedRequest).user;
+
+      if (paymentMethod === "CREDIT") {
+        throw new ApiError(400, "Customer payments must be received by CASH or BANK");
+      }
 
       const updatedSale = await prisma.$transaction(async (tx) => {
         const existing = await tx.sale.findUnique({
@@ -2943,18 +3072,36 @@ export async function createApp() {
           throw new ApiError(404, "Order not found");
         }
 
+        const outstandingAmount = Math.max(0, Number((existing.total - existing.paidAmount).toFixed(2)));
+        if (outstandingAmount <= 0) {
+          throw new ApiError(409, "This order is already fully paid");
+        }
+        if (amount > outstandingAmount + 0.001) {
+          throw new ApiError(400, `Payment cannot exceed the outstanding amount of LKR ${outstandingAmount.toFixed(2)}`);
+        }
+
         const nextPaidAmount = Number((existing.paidAmount + amount).toFixed(2));
         const nextBalance = Number((nextPaidAmount - existing.total).toFixed(2));
+        const nextPaymentMethod = nextPaidAmount < existing.total
+          ? "CREDIT"
+          : paymentMethod === "CREDIT"
+            ? "CASH"
+            : paymentMethod ?? (existing.paymentMethod === "CREDIT" || existing.paymentMethod === "CARD" ? "CASH" : existing.paymentMethod);
 
         const sale = await tx.sale.update({
           where: { id: orderId },
           data: {
             paidAmount: nextPaidAmount,
             balance: nextBalance,
-            ...(paymentMethod ? { paymentMethod } : {}),
+            paymentMethod: nextPaymentMethod,
           },
           include: orderDetailInclude,
         });
+
+        await tx.$executeRaw`
+          INSERT INTO "SalePayment" ("id", "saleId", "amount", "method", "balanceAfter", "receivedById", "createdAt")
+          VALUES (${randomUUID()}, ${existing.id}, ${amount}, ${paymentMethod ?? "CASH"}, ${nextBalance}, ${authUser.id}, NOW())
+        `;
 
         await recordAuditLog(
           tx,

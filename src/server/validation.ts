@@ -123,9 +123,16 @@ export function ensureStatus(value: unknown) {
 
 export function ensurePaymentMethod(value: unknown) {
   const paymentMethod = asString(value, { field: "Payment method" });
-  const allowedPaymentMethods = new Set(["CASH", "CARD", "BANK"]);
+  // CARD was the legacy value used by the middle POS button. Treat it as
+  // CREDIT so older clients remain compatible while new orders use the
+  // debt-specific name consistently.
+  if (paymentMethod === "CARD") {
+    return "CREDIT";
+  }
+
+  const allowedPaymentMethods = new Set(["CASH", "CREDIT", "BANK"]);
   if (!allowedPaymentMethods.has(paymentMethod)) {
-    throw new ApiError(400, "Payment method must be CASH, CARD, or BANK");
+    throw new ApiError(400, "Payment method must be CASH, CREDIT, or BANK");
   }
   return paymentMethod;
 }

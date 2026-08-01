@@ -51,6 +51,7 @@ type SaleRecord = {
   id: string;
   invoiceNumber: string;
   total: number;
+  paidAmount: number;
   discount: number;
   paymentMethod: string;
   createdAt: string;
@@ -64,6 +65,18 @@ type SaleRecord = {
   } | null;
   items: SaleItem[];
 };
+
+function getOutstandingCredit(sale: Pick<SaleRecord, "total" | "paidAmount">) {
+  return Math.max(0, Number((sale.total - sale.paidAmount).toFixed(2)));
+}
+
+function getReportPaymentMethod(sale: Pick<SaleRecord, "total" | "paidAmount" | "paymentMethod">) {
+  if (getOutstandingCredit(sale) > 0) {
+    return "CREDIT";
+  }
+
+  return sale.paymentMethod === "CARD" ? "CREDIT" : sale.paymentMethod;
+}
 
 type UsageRecord = {
   id: string;
@@ -268,7 +281,9 @@ function buildReportPdf(summaryRows: Array<Array<string | number>>, tableRows: A
   const firstPageTableTopY = 405;
   const continuedPageTableTopY = 520;
   const tableBottomY = bottomMargin + 10;
-  const columnWidths = [72, 80, 100, 78, 62, 34, 62, 62, 58, 62];
+  // PDF omits Cashier and uses the full landscape width for the remaining
+  // report fields. These widths total usableWidth (786pt).
+  const columnWidths = [115, 105, 85, 58, 68, 62, 32, 58, 58, 55, 90];
   const columnStarts = columnWidths.reduce<number[]>((positions, width, index) => {
     if (index === 0) {
       positions.push(marginLeft);
@@ -351,10 +366,18 @@ function buildReportPdf(summaryRows: Array<Array<string | number>>, tableRows: A
 
         const textX = x + 3;
         const textY = topY - 12;
-        const maxLength = Math.max(4, Math.floor(columnWidths[columnIndex] / 6));
-        const displayValue = trimPdfCellText(cell, maxLength);
+        const baseFontSize = rowIndex === 0 ? 7.5 : 7;
+        const rawValue = String(cell ?? "");
+        const maxLength = Math.max(4, Math.floor((columnWidths[columnIndex] - 6) / (baseFontSize * 0.52)));
+        // Invoice numbers are identifiers and must remain complete. Scale just
+        // that cell down when necessary instead of replacing its end with an ellipsis.
+        const displayValue = columnIndex === 0 ? rawValue : trimPdfCellText(rawValue, maxLength);
+        const estimatedInvoiceWidth = rawValue.length * baseFontSize * 0.52;
+        const fontSize = columnIndex === 0 && estimatedInvoiceWidth > columnWidths[columnIndex] - 6
+          ? Math.max(5, baseFontSize * ((columnWidths[columnIndex] - 6) / estimatedInvoiceWidth))
+          : baseFontSize;
         streamLines.push("BT");
-        streamLines.push(`/F1 ${rowIndex === 0 ? 7.5 : 7} Tf`);
+        streamLines.push(`/F1 ${fontSize.toFixed(2)} Tf`);
         streamLines.push(`1 0 0 1 ${textX} ${textY} Tm (${escapePdfText(displayValue)}) Tj`);
         streamLines.push("ET");
       });
@@ -487,7 +510,7 @@ export default function Reports() {
   const normalizedSearch = orderSearch.trim().toLowerCase();
 
   const filteredSales = salesData.filter((sale) => {
-    const matchesPayment = paymentFilter === "ALL" || sale.paymentMethod === paymentFilter;
+    const matchesPayment = paymentFilter === "ALL" || getReportPaymentMethod(sale) === paymentFilter;
     const matchesCustomer =
       customerFilter === "ALL" ||
       (customerFilter === "REGISTERED" && Boolean(sale.customer)) ||
@@ -528,6 +551,8 @@ export default function Reports() {
   }, new Map());
 
   const totalRevenue = filteredSales.reduce((sum, sale) => sum + sale.total, 0);
+  const totalCollected = filteredSales.reduce((sum, sale) => sum + Math.min(sale.total, sale.paidAmount), 0);
+  const totalOutstandingCredit = filteredSales.reduce((sum, sale) => sum + getOutstandingCredit(sale), 0);
   const totalDiscount = filteredSales.reduce((sum, sale) => sum + sale.discount, 0);
   const totalMaterialCost = filteredSales.reduce((sum, sale) => {
     return sum + sale.items.reduce((itemSum, item) => itemSum + item.buyingPrice * item.quantity, 0);
@@ -620,7 +645,11 @@ export default function Reports() {
     .slice(0, 6);
 
   const paymentSummary = filteredSales.reduce<Record<string, number>>((summary, sale) => {
-    summary[sale.paymentMethod] = (summary[sale.paymentMethod] ?? 0) + sale.total;
+    const method = getReportPaymentMethod(sale);
+    const amount = method === "CREDIT" && getOutstandingCredit(sale) > 0
+      ? getOutstandingCredit(sale)
+      : Math.min(sale.total, sale.paidAmount);
+    summary[method] = (summary[method] ?? 0) + amount;
     return summary;
   }, {});
 
@@ -632,6 +661,8 @@ export default function Reports() {
     () => [
       ["Metric", "Value"],
       ["Revenue", formatCurrency(totalRevenue)],
+      ["Payments Collected", formatCurrency(totalCollected)],
+      ["Outstanding Credit", formatCurrency(totalOutstandingCredit)],
       ["Profit", formatCurrency(totalProfit)],
       ["Total Cost", formatCurrency(totalCost)],
       ["Profit Margin", `${totalMargin.toFixed(1)}%`],
@@ -646,10 +677,12 @@ export default function Reports() {
       averageOrderValue,
       ordersCount,
       totalCost,
+      totalCollected,
       totalDiscount,
       totalMargin,
       totalProfit,
       totalRevenue,
+      totalOutstandingCredit,
       totalServiceCost,
       totalWastage,
       totalWastageCost,
@@ -664,6 +697,8 @@ export default function Reports() {
         "Customer",
         "Cashier",
         "Payment Method",
+        "Paid Amount",
+        "Credit Due",
         "Items",
         "Cost",
         "Profit",
@@ -675,7 +710,9 @@ export default function Reports() {
         new Date(sale.createdAt).toLocaleString(),
         sale.customer?.name || "Walk-in Customer",
         sale.cashier?.name || "-",
-        sale.paymentMethod,
+        getReportPaymentMethod(sale),
+        Math.min(sale.total, sale.paidAmount).toFixed(2),
+        getOutstandingCredit(sale).toFixed(2),
         sale.items.length,
         getSaleCost(sale, saleWastageCostMap.get(sale.id) ?? 0).toFixed(2),
         getSaleProfit(sale, saleWastageCostMap.get(sale.id) ?? 0).toFixed(2),
@@ -740,7 +777,10 @@ export default function Reports() {
   };
 
   const exportOrdersAsPdf = () => {
-    const pdf = buildReportPdf(summaryRows, exportRows, activeRange.label);
+    // Cashier is useful in CSV/Excel and on screen, but intentionally excluded
+    // from the compact PDF report.
+    const pdfRows = exportRows.map((row) => row.filter((_, columnIndex) => columnIndex !== 3));
+    const pdf = buildReportPdf(summaryRows, pdfRows, activeRange.label);
     downloadBlob(new Blob([pdf], { type: "application/pdf" }), buildExportFileName("reports", "pdf"));
   };
 
@@ -920,7 +960,7 @@ export default function Reports() {
           >
             <option value="ALL">All Payments</option>
             <option value="CASH">Cash</option>
-            <option value="CARD">Card</option>
+            <option value="CREDIT">Credit</option>
             <option value="BANK">Bank</option>
           </select>
 
@@ -953,6 +993,18 @@ export default function Reports() {
             value: formatCurrency(totalRevenue),
             icon: TrendingUp,
             tone: "bg-orange-50 text-orange-600",
+          },
+          {
+            title: "Payments Collected",
+            value: formatCurrency(totalCollected),
+            icon: DollarSign,
+            tone: "bg-emerald-50 text-emerald-600",
+          },
+          {
+            title: "Outstanding Credit",
+            value: formatCurrency(totalOutstandingCredit),
+            icon: Users,
+            tone: "bg-red-50 text-red-600",
           },
           {
             title: "Profit",
@@ -1084,7 +1136,7 @@ export default function Reports() {
           <div className="rounded-[30px] border border-zinc-200 bg-white p-6 shadow-sm">
             <div className="flex items-center gap-2 text-sm font-bold text-zinc-900">
               <DollarSign size={18} className="text-emerald-600" />
-              Payment Breakdown
+              Payment / Credit Breakdown
             </div>
             <div className="mt-4 space-y-3">
               {paymentBreakdown.length ? (
@@ -1117,13 +1169,15 @@ export default function Reports() {
           </div>
 
           <div className="mt-6 overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left">
+            <table className="w-full min-w-[980px] text-left">
               <thead>
                 <tr className="border-b border-zinc-100">
                   <th className="pb-4 text-xs font-bold uppercase tracking-wider text-zinc-400">Invoice</th>
                   <th className="pb-4 text-xs font-bold uppercase tracking-wider text-zinc-400">Customer</th>
                   <th className="pb-4 text-xs font-bold uppercase tracking-wider text-zinc-400">Cashier</th>
                   <th className="pb-4 text-xs font-bold uppercase tracking-wider text-zinc-400">Payment</th>
+                  <th className="pb-4 text-xs font-bold uppercase tracking-wider text-zinc-400">Paid</th>
+                  <th className="pb-4 text-xs font-bold uppercase tracking-wider text-zinc-400">Credit Due</th>
                   <th className="pb-4 text-xs font-bold uppercase tracking-wider text-zinc-400">Items</th>
                   <th className="pb-4 text-xs font-bold uppercase tracking-wider text-zinc-400">Cost</th>
                   <th className="pb-4 text-xs font-bold uppercase tracking-wider text-zinc-400">Profit</th>
@@ -1143,7 +1197,11 @@ export default function Reports() {
                     <td className="py-4 text-sm font-bold text-zinc-900">{sale.invoiceNumber}</td>
                     <td className="py-4 text-sm text-zinc-600">{sale.customer?.name || "Walk-in Customer"}</td>
                     <td className="py-4 text-sm text-zinc-600">{sale.cashier?.name || "-"}</td>
-                    <td className="py-4 text-sm text-zinc-600">{sale.paymentMethod}</td>
+                    <td className="py-4 text-sm font-semibold text-zinc-700">{getReportPaymentMethod(sale)}</td>
+                    <td className="py-4 text-sm text-zinc-600">{formatCurrency(Math.min(sale.total, sale.paidAmount))}</td>
+                    <td className={cn("py-4 text-sm font-semibold", getOutstandingCredit(sale) > 0 ? "text-red-600" : "text-zinc-400")}>
+                      {formatCurrency(getOutstandingCredit(sale))}
+                    </td>
                     <td className="py-4 text-sm text-zinc-600">{sale.items.length}</td>
                     <td className="py-4 text-sm text-zinc-600">{formatCurrency(saleCost)}</td>
                     <td className={cn("py-4 text-sm font-bold", saleProfit >= 0 ? "text-emerald-600" : "text-red-600")}>
@@ -1158,7 +1216,7 @@ export default function Reports() {
                 ))}
                 {!filteredSales.length && (
                   <tr>
-                    <td colSpan={9} className="py-8 text-center text-sm text-zinc-500">
+                    <td colSpan={11} className="py-8 text-center text-sm text-zinc-500">
                       No orders match the current filters.
                     </td>
                   </tr>

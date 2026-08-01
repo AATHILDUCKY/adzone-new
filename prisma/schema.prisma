@@ -17,6 +17,7 @@ model User {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   sales         Sale[]
+  salePayments  SalePayment[]
   auditLogs     AuditLog[]
 
   @@index([role, status])
@@ -155,10 +156,26 @@ model Sale {
   paymentMethod String     @default("CASH")
   createdAt     DateTime   @default(now())
   items         SaleItem[]
+  payments      SalePayment[]
 
   @@index([createdAt])
   @@index([cashierId, createdAt])
   @@index([customerId, createdAt])
+}
+
+model SalePayment {
+  id           String   @id @default(cuid())
+  saleId       String
+  sale         Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  amount       Float
+  method       String
+  balanceAfter Float
+  receivedById String
+  receivedBy   User     @relation(fields: [receivedById], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@index([saleId, createdAt])
+  @@index([receivedById, createdAt])
 }
 
 model SaleItem {

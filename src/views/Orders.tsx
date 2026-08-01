@@ -7,11 +7,13 @@ import {
   ChevronRight,
   Eye,
   Filter,
+  History as HistoryIcon,
   Printer,
   ReceiptText,
   RotateCcw,
   Search,
   ShoppingBag,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import InvoiceModal from "../components/InvoiceModal";
@@ -19,6 +21,7 @@ import { useShopProfile } from "../components/ShopProfileProvider";
 import { apiFetch, cn } from "../lib/utils";
 import {
   formatCurrency,
+  getOrderPaymentMethod,
   printOrderInvoice,
   type OrderInvoice,
   type OrderListEntry,
@@ -27,6 +30,31 @@ import {
 
 type DateFilterMode = "ALL" | "TODAY" | "LAST_7_DAYS" | "THIS_MONTH" | "PARTICULAR_DATE" | "CUSTOM_RANGE";
 type PaymentStatusFilter = "ALL" | "PAID" | "UNPAID";
+
+type PaymentHistoryEntry = {
+  id: string;
+  amount: number;
+  method: string;
+  balanceAfter: number;
+  createdAt: string;
+  isOpeningEntry: boolean;
+  receivedBy: {
+    id: string;
+    name: string;
+  };
+};
+
+type PaymentHistoryResponse = {
+  order: {
+    id: string;
+    invoiceNumber: string;
+    total: number;
+    paidAmount: number;
+    balanceDue: number;
+    customer?: { id: string; name: string } | null;
+  };
+  payments: PaymentHistoryEntry[];
+};
 
 function formatInputDate(date: Date) {
   const year = date.getFullYear();
@@ -225,6 +253,9 @@ export default function Orders() {
   const [paymentUpdateAmount, setPaymentUpdateAmount] = useState("");
   const [paymentUpdateMethod, setPaymentUpdateMethod] = useState("CASH");
   const [updatingPayment, setUpdatingPayment] = useState(false);
+  const [paymentHistoryOrder, setPaymentHistoryOrder] = useState<OrderListEntry | null>(null);
+  const [paymentHistory, setPaymentHistory] = useState<PaymentHistoryResponse | null>(null);
+  const [loadingPaymentHistory, setLoadingPaymentHistory] = useState(false);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -322,6 +353,21 @@ export default function Orders() {
       if (shopProfile.printerName) toast.success(`Invoice sent to ${shopProfile.printerName}`);
     } catch (error: any) {
       toast.error(error.message || "Failed to print invoice");
+    }
+  };
+
+  const openPaymentHistory = async (order: OrderListEntry) => {
+    setPaymentHistoryOrder(order);
+    setPaymentHistory(null);
+    setLoadingPaymentHistory(true);
+    try {
+      const history = await apiFetch(`/orders/${order.id}/payments`);
+      setPaymentHistory(history);
+    } catch (error: any) {
+      toast.error(error.message || "Failed to load payment history");
+      setPaymentHistoryOrder(null);
+    } finally {
+      setLoadingPaymentHistory(false);
     }
   };
 
@@ -586,6 +632,15 @@ export default function Orders() {
                   >
                     <Printer size={17} />
                   </button>
+                  <button
+                    type="button"
+                    aria-label={`View payment history for ${order.invoiceNumber}`}
+                    title="Payment history"
+                    onClick={() => void openPaymentHistory(order)}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700"
+                  >
+                    <HistoryIcon size={17} />
+                  </button>
                   {order.balance < 0 && canManagePayments ? (
                     <button
                       type="button"
@@ -594,7 +649,7 @@ export default function Orders() {
                       onClick={() => {
                         setPaymentUpdateOrder(order);
                         setPaymentUpdateAmount(Math.abs(order.balance).toFixed(2));
-                        setPaymentUpdateMethod(order.paymentMethod || "CASH");
+                        setPaymentUpdateMethod(getOrderPaymentMethod(order) === "CREDIT" ? "CASH" : getOrderPaymentMethod(order));
                       }}
                       className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700"
                     >
@@ -673,12 +728,20 @@ export default function Orders() {
                     <Printer size={16} />
                     Print / Save PDF
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void openPaymentHistory(order)}
+                    className="inline-flex items-center justify-center gap-2 rounded-2xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700 transition-all hover:bg-blue-100"
+                  >
+                    <HistoryIcon size={16} />
+                    Payment History
+                  </button>
                   {order.balance < 0 && canManagePayments ? (
                     <button
                       onClick={() => {
                         setPaymentUpdateOrder(order);
                         setPaymentUpdateAmount(Math.abs(order.balance).toFixed(2));
-                        setPaymentUpdateMethod(order.paymentMethod || "CASH");
+                        setPaymentUpdateMethod(getOrderPaymentMethod(order) === "CREDIT" ? "CASH" : getOrderPaymentMethod(order));
                       }}
                       className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700 transition-all hover:bg-emerald-100"
                     >
@@ -762,6 +825,94 @@ export default function Orders() {
         </div>
       </div>
 
+      {paymentHistoryOrder ? (
+        <div className="fixed inset-0 z-[126] flex items-center justify-center bg-zinc-900/60 p-4 backdrop-blur-sm">
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-zinc-200 bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-zinc-100 px-6 py-5 sm:px-7">
+              <div>
+                <div className="flex items-center gap-2 text-blue-700">
+                  <HistoryIcon size={19} />
+                  <p className="text-xs font-bold uppercase tracking-[0.2em]">Payment History</p>
+                </div>
+                <h3 className="mt-2 text-xl font-bold text-zinc-900">{paymentHistoryOrder.invoiceNumber}</h3>
+                <p className="mt-1 text-sm text-zinc-500">
+                  {paymentHistory?.order.customer?.name || paymentHistoryOrder.customer?.name || "Walk-in Customer"}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close payment history"
+                onClick={() => {
+                  setPaymentHistoryOrder(null);
+                  setPaymentHistory(null);
+                }}
+                className="rounded-xl border border-zinc-200 p-2 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto px-6 py-5 sm:px-7">
+              {loadingPaymentHistory ? (
+                <div className="rounded-2xl bg-zinc-50 p-8 text-center text-sm text-zinc-500">Loading payment history...</div>
+              ) : paymentHistory ? (
+                <>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="rounded-2xl bg-zinc-50 p-4">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">Order Total</p>
+                      <p className="mt-2 text-sm font-bold text-zinc-900 sm:text-base">{formatCurrency(paymentHistory.order.total)}</p>
+                    </div>
+                    <div className="rounded-2xl bg-emerald-50 p-4">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-600">Total Paid</p>
+                      <p className="mt-2 text-sm font-bold text-emerald-700 sm:text-base">{formatCurrency(paymentHistory.order.paidAmount)}</p>
+                    </div>
+                    <div className="rounded-2xl bg-red-50 p-4">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-red-500">Still Due</p>
+                      <p className="mt-2 text-sm font-bold text-red-600 sm:text-base">{formatCurrency(paymentHistory.order.balanceDue)}</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-6 space-y-3">
+                    {paymentHistory.payments.length ? paymentHistory.payments.map((payment, index) => {
+                      const dueAfter = Math.max(0, Number((-payment.balanceAfter).toFixed(2)));
+                      return (
+                        <div key={payment.id} className="flex gap-4 rounded-2xl border border-zinc-200 p-4">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-sm font-bold text-blue-700">
+                            {index + 1}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+                              <p className="font-bold text-zinc-900">
+                                {payment.isOpeningEntry ? "Opening payment" : "Customer payment"}
+                              </p>
+                              <p className="text-lg font-bold text-emerald-600">+ {formatCurrency(payment.amount)}</p>
+                            </div>
+                            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-500">
+                              <span>{payment.method}</span>
+                              <span>Received by {payment.receivedBy.name}</span>
+                              <span>{new Date(payment.createdAt).toLocaleString()}</span>
+                            </div>
+                            <p className={cn("mt-2 text-xs font-semibold", dueAfter > 0 ? "text-red-600" : "text-emerald-600")}>
+                              {dueAfter > 0 ? `${formatCurrency(dueAfter)} remaining after this payment` : "Order settled after this payment"}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    }) : (
+                      <div className="rounded-2xl border border-dashed border-zinc-300 bg-zinc-50 p-8 text-center">
+                        <HistoryIcon size={28} className="mx-auto text-zinc-300" />
+                        <p className="mt-3 text-sm font-semibold text-zinc-700">No payments received yet</p>
+                        <p className="mt-1 text-xs text-zinc-500">Each future partial payment will appear here.</p>
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {paymentUpdateOrder && canManagePayments ? (
         <div className="fixed inset-0 z-[125] flex items-center justify-center bg-zinc-900/60 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-3xl border border-zinc-200 bg-white p-6 shadow-2xl sm:p-7">
@@ -777,6 +928,7 @@ export default function Orders() {
                 <input
                   type="number"
                   min={0.01}
+                  max={Math.max(0, Number((paymentUpdateOrder.total - paymentUpdateOrder.paidAmount).toFixed(2)))}
                   step={0.01}
                   value={paymentUpdateAmount}
                   onChange={(event) => setPaymentUpdateAmount(event.target.value)}
@@ -792,7 +944,6 @@ export default function Orders() {
                   className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-900 focus:border-orange-500 focus:bg-white focus:outline-none"
                 >
                   <option value="CASH">CASH</option>
-                  <option value="CARD">CARD</option>
                   <option value="BANK">BANK</option>
                 </select>
               </div>
