@@ -426,9 +426,8 @@ export default function Inventory() {
               </div>
               {newProduct.unitType === "SQFT" && (
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Banner Width (ft)</label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Banner Width (ft) - Optional</label>
                   <input
-                    required
                     type="number"
                     min={0.1}
                     step={0.1}
@@ -437,7 +436,7 @@ export default function Inventory() {
                     onChange={e => setNewProduct({...newProduct, rollWidthFeet: Number(e.target.value)})}
                     className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
                   />
-                  <p className="mt-1 text-[11px] text-zinc-500">Used automatically as the fixed banner width in POS.</p>
+                  <p className="mt-1 text-[11px] text-zinc-500">Leave blank to let the cashier enter width and height in POS.</p>
                 </div>
               )}
               {isNewProductPerUnit && (
@@ -510,10 +509,10 @@ export default function Inventory() {
               {supportsMaterialWidth(editProduct.unitType) && (
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">
-                    {editProduct.unitType === "SQFT" ? "Banner Width (ft)" : "Roll Width (ft)"}
+                    {editProduct.unitType === "SQFT" ? "Banner Width (ft) - Optional" : "Roll Width (ft)"}
                   </label>
                   <input
-                    required
+                    required={editProduct.unitType === "ROLL"}
                     type="number"
                     min={0.1}
                     step={0.1}
@@ -523,7 +522,7 @@ export default function Inventory() {
                     className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
                   />
                   {editProduct.unitType === "SQFT" && (
-                    <p className="mt-1 text-[11px] text-zinc-500">Used automatically as the fixed banner width in POS.</p>
+                    <p className="mt-1 text-[11px] text-zinc-500">Leave blank to let the cashier enter width and height in POS.</p>
                   )}
                 </div>
               )}

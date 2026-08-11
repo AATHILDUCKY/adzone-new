@@ -385,15 +385,6 @@ export default function POS() {
       return;
     }
 
-    if (
-      !createProductData.serviceOnly
-      && createProductData.unitType === "SQFT"
-      && (!selectedRawMaterial?.rollWidthFeet || selectedRawMaterial.rollWidthFeet <= 0)
-    ) {
-      toast.error("Set this raw material's roll width in Inventory before creating a banner product");
-      return;
-    }
-
     const linkedMaterial = createProductData.serviceOnly ? null : selectedRawMaterial;
 
     setIsCreatingProduct(true);
@@ -601,7 +592,7 @@ export default function POS() {
     const lineTotal = getLineTotal(configData, billedQuantity);
 
     if (activeConfigItem.unitType === "SQFT" && configData.width <= 0) {
-      toast.error("Set the linked raw material width in Inventory before creating this banner");
+      toast.error("Enter a valid banner width");
       return;
     }
 
@@ -689,6 +680,10 @@ export default function POS() {
   const cartEstimatedProfit = cartProfitBeforeDiscount - discount;
   const cartEstimatedMargin = getProfitMargin(total, cartEstimatedProfit);
 
+  const fixedBannerWidth = activeConfigItem?.unitType === "SQFT"
+    ? activeConfigItem.material?.rollWidthFeet ?? activeConfigItem.rollWidthFeet ?? 0
+    : 0;
+  const hasFixedBannerWidth = fixedBannerWidth > 0;
   const previewQuantity = activeConfigItem ? getBilledQuantity(activeConfigItem, configData) : 0;
   const previewLineTotal = activeConfigItem ? getLineTotal(configData, previewQuantity) : 0;
   const previewMaterialCost = previewQuantity * configData.buyingUnitPrice;
@@ -1341,40 +1336,61 @@ export default function POS() {
             <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
               <div className="space-y-4">
                 {activeConfigItem.unitType === "SQFT" && (
-                  <div>
-                    <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-zinc-400">Banner Height (ft)</label>
-                    <input
-                      required
-                      type="number"
-                      min={0.01}
-                      step={0.01}
-                      value={configData.height || ""}
-                      placeholder="Enter banner height"
-                      onChange={(event) =>
-                        setConfigData((currentState) => ({
-                          ...currentState,
-                          height: Number(event.target.value),
-                        }))
-                      }
-                      autoFocus
-                      className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
-                    />
+                  <div className="space-y-3">
                     <div className={cn(
-                      "mt-3 rounded-xl border px-4 py-3 text-xs leading-relaxed",
-                      configData.width > 0
-                        ? "border-orange-100 bg-orange-50 text-orange-800"
-                        : "border-red-200 bg-red-50 text-red-700",
+                      "grid gap-4",
+                      hasFixedBannerWidth ? "grid-cols-1" : "sm:grid-cols-2",
                     )}>
-                      {configData.width > 0 ? (
-                        <>
-                          Width is fixed at <span className="font-bold">{formatQuantity(configData.width)} ft</span> from {activeConfigItem.material?.name || "the linked raw material"}.
-                          {configData.height > 0 ? (
-                            <> Calculated area: <span className="font-bold">{formatQuantity(previewQuantity)} sqft</span>.</>
-                          ) : null}
-                        </>
-                      ) : (
-                        "Material width is not configured. Update it in Inventory before adding this banner."
+                      {!hasFixedBannerWidth && (
+                        <div>
+                          <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-zinc-400">Banner Width (ft)</label>
+                          <input
+                            required
+                            type="number"
+                            min={0.01}
+                            step={0.01}
+                            value={configData.width || ""}
+                            placeholder="Enter banner width"
+                            onChange={(event) =>
+                              setConfigData((currentState) => ({
+                                ...currentState,
+                                width: Number(event.target.value),
+                              }))
+                            }
+                            autoFocus
+                            className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
+                          />
+                        </div>
                       )}
+                      <div>
+                        <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-zinc-400">Banner Height (ft)</label>
+                        <input
+                          required
+                          type="number"
+                          min={0.01}
+                          step={0.01}
+                          value={configData.height || ""}
+                          placeholder="Enter banner height"
+                          onChange={(event) =>
+                            setConfigData((currentState) => ({
+                              ...currentState,
+                              height: Number(event.target.value),
+                            }))
+                          }
+                          autoFocus={hasFixedBannerWidth}
+                          className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-orange-100 bg-orange-50 px-4 py-3 text-xs leading-relaxed text-orange-800">
+                      {hasFixedBannerWidth ? (
+                        <>Width is fixed at <span className="font-bold">{formatQuantity(fixedBannerWidth)} ft</span> from {activeConfigItem.material?.name || "the product setup"}.</>
+                      ) : (
+                        <>No fixed material width. Enter the required banner width and height.</>
+                      )}
+                      {configData.width > 0 && configData.height > 0 ? (
+                        <> Calculated area: <span className="font-bold">{formatQuantity(previewQuantity)} sqft</span>.</>
+                      ) : null}
                     </div>
                   </div>
                 )}
@@ -1699,14 +1715,16 @@ export default function POS() {
                     "rounded-xl border px-4 py-3 text-sm font-semibold",
                     selectedRawMaterial.rollWidthFeet && selectedRawMaterial.rollWidthFeet > 0
                       ? "border-zinc-200 bg-zinc-100 text-zinc-700"
-                      : "border-red-200 bg-red-50 text-red-700",
+                      : "border-zinc-200 bg-zinc-50 text-zinc-600",
                   )}>
                     {selectedRawMaterial.rollWidthFeet && selectedRawMaterial.rollWidthFeet > 0
                       ? formatQuantity(selectedRawMaterial.rollWidthFeet)
-                      : "Width not configured in Inventory"}
+                      : "Not set — enter width when adding to cart"}
                   </div>
                   <p className="mt-1.5 text-xs text-zinc-500">
-                    This width comes from the selected raw material and will be used automatically at checkout.
+                    {selectedRawMaterial.rollWidthFeet
+                      ? "This fixed width will be used automatically in POS."
+                      : "The cashier will enter both banner width and height in POS."}
                   </p>
                 </div>
               )}
