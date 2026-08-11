@@ -70,6 +70,8 @@ const productInclude = {
       unitType: true,
       currentStock: true,
       minimumStockThreshold: true,
+      rollLengthFeet: true,
+      rollWidthFeet: true,
       category: {
         select: { id: true, name: true },
       },
@@ -727,7 +729,9 @@ function sanitizeProductInput(body: Record<string, unknown>) {
     ? parsedRollLengthFeet ?? (legacyRollLengthMeters ? metersToFeet(legacyRollLengthMeters) : undefined) ?? config.inventory.standardRollLengthFeet
     : undefined;
   const parsedRollWidthFeet = asNumber(body.rollWidthFeet, { field: "Roll width (feet)", min: 0.1, optional: true });
-  const rollWidthFeet = unitType === "ROLL" ? (parsedRollWidthFeet && parsedRollWidthFeet > 0 ? parsedRollWidthFeet : undefined) : undefined;
+  const rollWidthFeet = ["ROLL", "SQFT"].includes(unitType)
+    ? (parsedRollWidthFeet && parsedRollWidthFeet > 0 ? parsedRollWidthFeet : undefined)
+    : undefined;
   const rollCount = asNumber(body.rollCount, { field: "Roll count", min: 0.01, optional: true });
   const currentStockInput = asNumber(body.currentStock, { field: "Current stock", min: 0, optional: true }) ?? 0;
   const currentStock = unitType === "ROLL" && rollCount && rollCount > 0 ? rollCount : currentStockInput;
@@ -765,7 +769,9 @@ function sanitizeProductUpdateInput(body: Record<string, unknown>) {
     ? parsedRollLengthFeet ?? (legacyRollLengthMeters ? metersToFeet(legacyRollLengthMeters) : undefined) ?? config.inventory.standardRollLengthFeet
     : undefined;
   const parsedRollWidthFeet = asNumber(body.rollWidthFeet, { field: "Roll width (feet)", min: 0.1, optional: true });
-  const rollWidthFeet = unitType === "ROLL" ? (parsedRollWidthFeet && parsedRollWidthFeet > 0 ? parsedRollWidthFeet : undefined) : undefined;
+  const rollWidthFeet = ["ROLL", "SQFT"].includes(unitType)
+    ? (parsedRollWidthFeet && parsedRollWidthFeet > 0 ? parsedRollWidthFeet : undefined)
+    : undefined;
 
   return {
     name: asString(body.name, { field: "Product name", min: 2, max: 120 })!,
@@ -2208,7 +2214,7 @@ export async function createApp() {
             sku,
             currentStock: initialStock,
             rollLengthFeet: payload.unitType === "ROLL" ? rollLengthFeet ?? null : null,
-            rollWidthFeet: payload.unitType === "ROLL" ? rollWidthFeet ?? null : null,
+            rollWidthFeet: ["ROLL", "SQFT"].includes(payload.unitType) ? rollWidthFeet ?? null : null,
             materialId: payload.isService ? payload.materialId ?? null : null,
           },
           include: productInclude,
@@ -2259,7 +2265,7 @@ export async function createApp() {
             ...productData,
             sku: payload.sku ?? existingProduct.sku,
             rollLengthFeet: payload.unitType === "ROLL" ? rollLengthFeet ?? null : null,
-            rollWidthFeet: payload.unitType === "ROLL" ? rollWidthFeet ?? null : null,
+            rollWidthFeet: ["ROLL", "SQFT"].includes(payload.unitType) ? rollWidthFeet ?? null : null,
             materialId: payload.isService ? payload.materialId ?? null : null,
           },
           include: productInclude,
@@ -2472,15 +2478,9 @@ export async function createApp() {
           throw new ApiError(400, `${product.name} is not available for sale`);
         }
 
-        // Banners (area-billed SQFT services) are NOT auto-deducted from raw-material stock
-        // anymore: a sq-ft area cannot be reliably converted into roll linear-feet at sale time
-        // (it needs the roll width and a cutting/nesting decision), so roll stock is now managed
-        // manually in the Inventory screen. Every other product type — including unit, meter and
-        // roll services — still auto-reduces its linked material 1:1 as before.
-        const isAreaBilledService = Boolean(product.isService && product.materialId && product.unitType === "SQFT");
         // Service-only products (e.g. graphics design) have no linked raw material, so nothing is deducted from stock.
         const isServiceWithoutMaterial = Boolean(product.isService && !product.materialId);
-        const deductsStock = !isAreaBilledService && !isServiceWithoutMaterial;
+        const deductsStock = !isServiceWithoutMaterial;
         const isMaterialLinkedService = Boolean(product.isService && product.materialId);
         // resolveStockReductionQuantity still validates that a service is linked to a material.
         const stockReductionQuantity = deductsStock ? resolveStockReductionQuantity(product, item) : 0;
@@ -2631,28 +2631,29 @@ export async function createApp() {
 
         const touchedProductIds = Array.from(stockDemand.keys());
         for (const [targetProductId, requiredQuantity] of stockDemand.entries()) {
-          const current = await tx.product.findUnique({
-            where: { id: targetProductId },
-            select: { id: true, name: true, currentStock: true },
+          const updateResult = await tx.product.updateMany({
+            where: {
+              id: targetProductId,
+              currentStock: { gte: requiredQuantity },
+            },
+            data: {
+              currentStock: { decrement: requiredQuantity },
+            },
           });
-          if (!current) {
-            throw new ApiError(400, "A linked material product is missing");
-          }
 
-          const nextStock = Number((current.currentStock - requiredQuantity).toFixed(4));
-          if (nextStock < -0.000001) {
+          if (updateResult.count === 0) {
+            const current = await tx.product.findUnique({
+              where: { id: targetProductId },
+              select: { name: true, currentStock: true },
+            });
+            if (!current) {
+              throw new ApiError(400, "A linked material product is missing");
+            }
             throw new ApiError(
               400,
               `Insufficient stock for ${current.name}. Required ${requiredQuantity.toFixed(2)}, available ${current.currentStock.toFixed(2)}.`,
             );
           }
-
-          await tx.product.update({
-            where: { id: targetProductId },
-            data: {
-              currentStock: Math.max(0, nextStock),
-            },
-          });
         }
 
         await tx.inventoryTransaction.createMany({

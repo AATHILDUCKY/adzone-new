@@ -16,7 +16,6 @@ import {
   Plus,
   TrendingUp,
   TrendingDown,
-  Ruler,
   Layers3,
   ShieldCheck,
   CircleAlert,
@@ -101,14 +100,6 @@ type ConfigState = {
   lineDiscount: number;
   wastage: number;
   wastageNote: string;
-  sizePreset: string;
-};
-
-type BannerPreset = {
-  id: string;
-  name: string;
-  width: number;
-  height: number;
 };
 
 type ProductCreateState = {
@@ -121,10 +112,12 @@ type ProductCreateState = {
 };
 
 function createInitialConfig(product?: Product | null): ConfigState {
+  const materialWidth = product?.material?.rollWidthFeet ?? product?.rollWidthFeet ?? 0;
+
   return {
     quantity: 1,
-    width: 1,
-    height: 1,
+    width: materialWidth,
+    height: 0,
     length: 1,
     buyingUnitPrice: product ? product.material?.buyingPrice ?? product.buyingPrice ?? 0 : 0,
     unitPrice: product?.sellingPrice ?? 0,
@@ -132,7 +125,6 @@ function createInitialConfig(product?: Product | null): ConfigState {
     lineDiscount: 0,
     wastage: 0,
     wastageNote: "",
-    sizePreset: "CUSTOM",
   };
 }
 
@@ -233,9 +225,6 @@ function getRollStockBadge(product: Product) {
   return `${formatQuantity(product.currentStock)} rolls`;
 }
 
-// Area-billed banners (sq-ft) no longer auto-reduce roll stock: a sq-ft area can't be
-// converted to roll linear-feet at sale time, so roll stock is adjusted manually in Inventory.
-// Every other product type still auto-reduces its linked material.
 function isAreaBilled(product: Product) {
   return product.unitType === "SQFT";
 }
@@ -349,18 +338,14 @@ export default function POS() {
   const [isDeletingProduct, setIsDeletingProduct] = useState(false);
   const [isCheckoutConfirmOpen, setIsCheckoutConfirmOpen] = useState(false);
   const [printPromptOrder, setPrintPromptOrder] = useState<OrderInvoice | null>(null);
-  const [bannerPresets, setBannerPresets] = useState<BannerPreset[]>([]);
-
   const loadPosData = async () => {
-    const [productsData, customersData, presetsData] = await Promise.all([
+    const [productsData, customersData] = await Promise.all([
       apiFetch("/products"),
       apiFetch("/customers"),
-      apiFetch("/banner-presets"),
     ]);
     setProducts(productsData.filter((product: Product) => product.isService));
     setRawMaterials(productsData.filter((product: Product) => !product.isService));
     setCustomers(customersData);
-    setBannerPresets(presetsData);
   };
 
   useEffect(() => {
@@ -397,6 +382,15 @@ export default function POS() {
 
     if (!createProductData.serviceOnly && !selectedRawMaterial?.id) {
       toast.error("Select a raw material from inventory");
+      return;
+    }
+
+    if (
+      !createProductData.serviceOnly
+      && createProductData.unitType === "SQFT"
+      && (!selectedRawMaterial?.rollWidthFeet || selectedRawMaterial.rollWidthFeet <= 0)
+    ) {
+      toast.error("Set this raw material's roll width in Inventory before creating a banner product");
       return;
     }
 
@@ -606,8 +600,13 @@ export default function POS() {
     const billedQuantity = getBilledQuantity(activeConfigItem, configData);
     const lineTotal = getLineTotal(configData, billedQuantity);
 
+    if (activeConfigItem.unitType === "SQFT" && configData.width <= 0) {
+      toast.error("Set the linked raw material width in Inventory before creating this banner");
+      return;
+    }
+
     if (billedQuantity <= 0) {
-      toast.error("Enter a valid size or quantity");
+      toast.error(activeConfigItem.unitType === "SQFT" ? "Enter a valid banner height" : "Enter a valid quantity");
       return;
     }
 
@@ -653,10 +652,9 @@ export default function POS() {
         wastageNote: configData.wastageNote.trim() || undefined,
         total: lineTotal,
         configSummary,
-        materialReduction:
-          activeConfigItem.materialId && !isAreaBilled(activeConfigItem)
-            ? getMaterialReduction(activeConfigItem, billedQuantity)
-            : undefined,
+        materialReduction: activeConfigItem.materialId
+          ? getMaterialReduction(activeConfigItem, billedQuantity)
+          : undefined,
         materialName: activeConfigItem.material?.name || undefined,
         unitType: getLengthUnitCode(activeConfigItem),
         showServiceChargeInput: configData.designerCost > 0,
@@ -692,10 +690,6 @@ export default function POS() {
   const cartEstimatedMargin = getProfitMargin(total, cartEstimatedProfit);
 
   const previewQuantity = activeConfigItem ? getBilledQuantity(activeConfigItem, configData) : 0;
-  const previewMaterialReduction =
-    activeConfigItem && activeConfigItem.materialId && !isAreaBilled(activeConfigItem)
-      ? getMaterialReduction(activeConfigItem, previewQuantity)
-      : 0;
   const previewLineTotal = activeConfigItem ? getLineTotal(configData, previewQuantity) : 0;
   const previewMaterialCost = previewQuantity * configData.buyingUnitPrice;
   const previewWastageCost = configData.wastage * configData.buyingUnitPrice;
@@ -990,11 +984,16 @@ export default function POS() {
                       )}
                     </div>
                     {linkedMaterial && (
-                      <p className="text-xs text-zinc-500">
-                        {isAreaBilled(product)
-                          ? `Uses ${linkedMaterial} — adjust roll stock manually in Inventory`
-                          : `Billing automatically reduces ${linkedMaterial}`}
-                      </p>
+                      <div className="space-y-1 text-xs text-zinc-500">
+                        <p>
+                          Billing automatically reduces {linkedMaterial}
+                        </p>
+                        {isAreaBilled(product) && product.material?.rollWidthFeet ? (
+                          <p className="font-semibold text-zinc-700">
+                            Material width: {formatQuantity(product.material.rollWidthFeet)} ft
+                          </p>
+                        ) : null}
+                      </div>
                     )}
                     {product.unitType === "ROLL" && (product.rollLengthFeet || product.rollWidthFeet) ? (
                       <p className="text-xs text-zinc-500">
@@ -1342,77 +1341,42 @@ export default function POS() {
             <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
               <div className="space-y-4">
                 {activeConfigItem.unitType === "SQFT" && (
-                  <>
-                    <div>
-                      <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-zinc-400">
-                        Banner Size
-                      </label>
-                      <select
-                        value={configData.sizePreset}
-                        onChange={(event) => {
-                          if (event.target.value === "CUSTOM") {
-                            setConfigData((currentState) => ({
-                              ...currentState,
-                              sizePreset: "CUSTOM",
-                            }));
-                            return;
-                          }
-
-                          const preset = bannerPresets.find((item) => item.id === event.target.value);
-                          if (!preset) {
-                            return;
-                          }
-                          setConfigData((currentState) => ({
-                            ...currentState,
-                            sizePreset: preset.id,
-                            width: preset.width,
-                            height: preset.height,
-                          }));
-                        }}
-                        className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
-                      >
-                        <option value="CUSTOM">Custom Size</option>
-                        {bannerPresets.map((preset) => (
-                          <option key={preset.id} value={preset.id}>
-                            {preset.name} ({formatQuantity(preset.width)}ft x {formatQuantity(preset.height)}ft)
-                          </option>
-                        ))}
-                      </select>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-zinc-400">Banner Height (ft)</label>
+                    <input
+                      required
+                      type="number"
+                      min={0.01}
+                      step={0.01}
+                      value={configData.height || ""}
+                      placeholder="Enter banner height"
+                      onChange={(event) =>
+                        setConfigData((currentState) => ({
+                          ...currentState,
+                          height: Number(event.target.value),
+                        }))
+                      }
+                      autoFocus
+                      className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
+                    />
+                    <div className={cn(
+                      "mt-3 rounded-xl border px-4 py-3 text-xs leading-relaxed",
+                      configData.width > 0
+                        ? "border-orange-100 bg-orange-50 text-orange-800"
+                        : "border-red-200 bg-red-50 text-red-700",
+                    )}>
+                      {configData.width > 0 ? (
+                        <>
+                          Width is fixed at <span className="font-bold">{formatQuantity(configData.width)} ft</span> from {activeConfigItem.material?.name || "the linked raw material"}.
+                          {configData.height > 0 ? (
+                            <> Calculated area: <span className="font-bold">{formatQuantity(previewQuantity)} sqft</span>.</>
+                          ) : null}
+                        </>
+                      ) : (
+                        "Material width is not configured. Update it in Inventory before adding this banner."
+                      )}
                     </div>
-
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-zinc-400">Width (ft)</label>
-                        <input
-                          type="number"
-                          value={configData.width}
-                          onChange={(event) =>
-                            setConfigData((currentState) => ({
-                              ...currentState,
-                              width: Number(event.target.value),
-                              sizePreset: "CUSTOM",
-                            }))
-                          }
-                          className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-zinc-400">Height (ft)</label>
-                        <input
-                          type="number"
-                          value={configData.height}
-                          onChange={(event) =>
-                            setConfigData((currentState) => ({
-                              ...currentState,
-                              height: Number(event.target.value),
-                              sizePreset: "CUSTOM",
-                            }))
-                          }
-                          className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                  </>
+                  </div>
                 )}
 
                 {(isFeetUnit(activeConfigItem.unitType) || isBannerRollProduct(activeConfigItem)) && (
@@ -1569,34 +1533,6 @@ export default function POS() {
                   {configData.wastageNote.trim() && (
                     <div className="rounded-2xl bg-white/70 px-3 py-2.5 text-xs leading-relaxed text-zinc-600">
                       <span className="font-bold text-zinc-700">Wastage note:</span> {configData.wastageNote}
-                    </div>
-                  )}
-                  {activeConfigItem.material && (
-                    <div className="rounded-2xl bg-white/70 p-3">
-                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-500">
-                        <Ruler size={14} />
-                        Material Usage
-                      </div>
-                      {isAreaBilled(activeConfigItem) ? (
-                        <p className="mt-2 text-sm text-zinc-700">
-                          This banner uses <span className="font-bold">{activeConfigItem.material.name}</span>.
-                          Roll stock is <span className="font-bold">not reduced automatically</span> — adjust it
-                          manually in the Inventory screen after printing.
-                        </p>
-                      ) : (
-                        <p className="mt-2 text-sm text-zinc-700">
-                          {activeConfigItem.material.name} will reduce by{" "}
-                          <span className="font-bold text-orange-700">{formatQuantity(previewMaterialReduction)}</span>{" "}
-                          {isBannerRollProduct(activeConfigItem.material as Product)
-                            ? getLengthUnitCode(activeConfigItem.material as Product)
-                            : activeConfigItem.material.unitType}
-                        </p>
-                      )}
-                      <p className="mt-1 text-xs text-zinc-500">
-                        Available stock: {formatQuantity(getAvailableLengthFromRolls(activeConfigItem.material as Product) ?? activeConfigItem.material.currentStock)} {isBannerRollProduct(activeConfigItem.material as Product)
-                          ? getLengthUnitCode(activeConfigItem.material as Product)
-                          : activeConfigItem.material.unitType}
-                      </p>
                     </div>
                   )}
                   {activeConfigItem.unitType === "ROLL" && activeConfigItem.rollLengthFeet ? (
@@ -1756,6 +1692,25 @@ export default function POS() {
                 </div>
               )}
 
+              {!createProductData.serviceOnly && createProductData.unitType === "SQFT" && selectedRawMaterial && (
+                <div className="md:col-span-2">
+                  <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-zinc-400">Banner Width (ft)</label>
+                  <div className={cn(
+                    "rounded-xl border px-4 py-3 text-sm font-semibold",
+                    selectedRawMaterial.rollWidthFeet && selectedRawMaterial.rollWidthFeet > 0
+                      ? "border-zinc-200 bg-zinc-100 text-zinc-700"
+                      : "border-red-200 bg-red-50 text-red-700",
+                  )}>
+                    {selectedRawMaterial.rollWidthFeet && selectedRawMaterial.rollWidthFeet > 0
+                      ? formatQuantity(selectedRawMaterial.rollWidthFeet)
+                      : "Width not configured in Inventory"}
+                  </div>
+                  <p className="mt-1.5 text-xs text-zinc-500">
+                    This width comes from the selected raw material and will be used automatically at checkout.
+                  </p>
+                </div>
+              )}
+
               {!createProductData.serviceOnly && (
                 <div>
                   <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-zinc-400">Billing Unit Type</label>
@@ -1797,8 +1752,8 @@ export default function POS() {
                   <p className="mt-2 text-sm text-zinc-700">
                     {createProductData.unitType === "SQFT" ? (
                       <>
-                        This banner uses <span className="font-bold">{selectedRawMaterial.name}</span>. Roll stock is
-                        managed manually in the Inventory screen (not reduced automatically on each sale).
+                        This banner uses <span className="font-bold">{selectedRawMaterial.name}</span>. Completed
+                        orders reduce its inventory automatically by the billed square feet.
                       </>
                     ) : (
                       <>
@@ -1819,7 +1774,7 @@ export default function POS() {
                       <p className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">Usage</p>
                       <p className="mt-1 text-sm font-semibold text-zinc-900">
                         {createProductData.unitType === "SQFT"
-                          ? "Roll stock adjusted manually in Inventory"
+                          ? "Billed sqft is reduced automatically"
                           : "1 billed unit reduces 1 linked material unit"}
                       </p>
                     </div>
@@ -1840,10 +1795,9 @@ export default function POS() {
                       <p className="mt-1 text-sm font-semibold text-zinc-900">{createProductEstimatedMargin.toFixed(1)}%</p>
                     </div>
                   </div>
-                  {selectedRawMaterial.unitType === "ROLL" && (
+                  {selectedRawMaterial.unitType === "ROLL" && selectedRawMaterial.rollLengthFeet && (
                     <p className="mt-4 text-sm text-zinc-600">
-                      Roll setup: {selectedRawMaterial.rollWidthFeet ? `${formatQuantity(selectedRawMaterial.rollWidthFeet)}ft width` : "width not set"}
-                      {selectedRawMaterial.rollLengthFeet ? ` • ${formatQuantity(selectedRawMaterial.rollLengthFeet)}ft full roll length` : ""}
+                      Full roll length: {formatQuantity(selectedRawMaterial.rollLengthFeet)} ft
                     </p>
                   )}
                 </div>

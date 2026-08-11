@@ -89,6 +89,10 @@ function isPerUnitType(unitType: string) {
   return unitType === "UNIT";
 }
 
+function supportsMaterialWidth(unitType: string) {
+  return unitType === "SQFT" || unitType === "ROLL";
+}
+
 function getUnitLabel(unitType: string) {
   return ["METER", "METERS", "METRE", "METRES", "FOOT", "FEET", "FEETS"].includes(unitType.trim().toUpperCase())
     ? "feet"
@@ -211,7 +215,7 @@ export default function Inventory() {
           materialId: "",
           rollCount: newProduct.unitType === "ROLL" ? newProduct.rollCount : null,
           rollLengthFeet: newProduct.unitType === "ROLL" && newProduct.rollLengthFeet > 0 ? newProduct.rollLengthFeet : null,
-          rollWidthFeet: newProduct.unitType === "ROLL" && newProduct.rollWidthFeet > 0 ? newProduct.rollWidthFeet : null,
+          rollWidthFeet: supportsMaterialWidth(newProduct.unitType) && newProduct.rollWidthFeet > 0 ? newProduct.rollWidthFeet : null,
         }),
       });
       setProducts([...products, product]);
@@ -314,7 +318,7 @@ export default function Inventory() {
           isService: false,
           materialId: "",
           rollLengthFeet: editProduct.unitType === "ROLL" && editProduct.rollLengthFeet > 0 ? editProduct.rollLengthFeet : null,
-          rollWidthFeet: editProduct.unitType === "ROLL" && editProduct.rollWidthFeet > 0 ? editProduct.rollWidthFeet : null,
+          rollWidthFeet: supportsMaterialWidth(editProduct.unitType) && editProduct.rollWidthFeet > 0 ? editProduct.rollWidthFeet : null,
         }),
       });
       setShowEdit(false);
@@ -420,6 +424,22 @@ export default function Inventory() {
                   <option value="FEET">Per Feet (Length)</option>
                 </select>
               </div>
+              {newProduct.unitType === "SQFT" && (
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Banner Width (ft)</label>
+                  <input
+                    required
+                    type="number"
+                    min={0.1}
+                    step={0.1}
+                    value={newProduct.rollWidthFeet || ""}
+                    placeholder="e.g. 4"
+                    onChange={e => setNewProduct({...newProduct, rollWidthFeet: Number(e.target.value)})}
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-zinc-500">Used automatically as the fixed banner width in POS.</p>
+                </div>
+              )}
               {isNewProductPerUnit && (
                 <div className="md:col-span-2 rounded-3xl border border-zinc-200 bg-zinc-50 p-5">
                   <p className="text-sm font-bold text-zinc-900">Per-unit pricing summary</p>
@@ -487,17 +507,31 @@ export default function Inventory() {
                   {editProduct.unitType === "ROLL" && <option value="ROLL">Per Roll (legacy)</option>}
                 </select>
               </div>
+              {supportsMaterialWidth(editProduct.unitType) && (
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">
+                    {editProduct.unitType === "SQFT" ? "Banner Width (ft)" : "Roll Width (ft)"}
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min={0.1}
+                    step={0.1}
+                    value={editProduct.rollWidthFeet || ""}
+                    placeholder="e.g. 4"
+                    onChange={e => setEditProduct({...editProduct, rollWidthFeet: Number(e.target.value)})}
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none"
+                  />
+                  {editProduct.unitType === "SQFT" && (
+                    <p className="mt-1 text-[11px] text-zinc-500">Used automatically as the fixed banner width in POS.</p>
+                  )}
+                </div>
+              )}
               {editProduct.unitType === "ROLL" && (
-                <>
-                  <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Roll Width (ft)</label>
-                    <input type="number" min={0.1} step={0.1} value={editProduct.rollWidthFeet} onChange={e => setEditProduct({...editProduct, rollWidthFeet: Number(e.target.value)})} className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none" />
-                  </div>
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Each Roll Length (ft)</label>
                     <input type="number" min={0.1} step={0.1} value={editProduct.rollLengthFeet} onChange={e => setEditProduct({...editProduct, rollLengthFeet: Number(e.target.value)})} className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm focus:border-orange-500 focus:bg-white focus:outline-none" />
                   </div>
-                </>
               )}
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1">Status</label>
@@ -701,11 +735,11 @@ export default function Inventory() {
                     {product.name}
                   </p>
                   <p className="mt-1 text-xs text-zinc-500">{product.sku}</p>
-                  {product.unitType === "ROLL" && (product.rollLengthFeet || product.rollWidthFeet) ? (
+                  {supportsMaterialWidth(product.unitType) && (product.rollLengthFeet || product.rollWidthFeet) ? (
                     <p className="mt-1 text-xs text-zinc-500">
                       {product.rollWidthFeet ? `${product.rollWidthFeet.toFixed(2)}ft width` : "Width not set"}
-                      {product.rollLengthFeet ? `, ${product.rollLengthFeet.toFixed(2)}ft length` : ""}
-                      {getBannerStockFeet(product) != null ? ` • ${formatQuantity(getBannerStockFeet(product) || 0)}ft total stock` : ""}
+                      {product.unitType === "ROLL" && product.rollLengthFeet ? `, ${product.rollLengthFeet.toFixed(2)}ft length` : ""}
+                      {product.unitType === "ROLL" && getBannerStockFeet(product) != null ? ` • ${formatQuantity(getBannerStockFeet(product) || 0)}ft total stock` : ""}
                     </p>
                   ) : null}
                 </div>
@@ -822,11 +856,11 @@ export default function Inventory() {
                   <p className="text-sm font-bold text-zinc-900">
                     LKR {formatCurrency(product.buyingPrice)}{isPerUnitType(product.unitType) ? " / unit" : ""}
                   </p>
-                  {product.unitType === "ROLL" && (product.rollLengthFeet || product.rollWidthFeet) ? (
+                  {supportsMaterialWidth(product.unitType) && (product.rollLengthFeet || product.rollWidthFeet) ? (
                     <p className="text-[10px] text-zinc-500">
                       {product.rollWidthFeet ? `${product.rollWidthFeet.toFixed(2)}ft width` : "Width not set"}
-                      {product.rollLengthFeet ? ` • ${product.rollLengthFeet.toFixed(2)}ft length` : ""}
-                      {getBannerStockFeet(product) != null ? ` • ${formatQuantity(getBannerStockFeet(product) || 0)}ft stock` : ""}
+                      {product.unitType === "ROLL" && product.rollLengthFeet ? ` • ${product.rollLengthFeet.toFixed(2)}ft length` : ""}
+                      {product.unitType === "ROLL" && getBannerStockFeet(product) != null ? ` • ${formatQuantity(getBannerStockFeet(product) || 0)}ft stock` : ""}
                     </p>
                   ) : null}
                 </td>
