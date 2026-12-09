@@ -93,6 +93,17 @@ How it is secured:
    docker exec -it adzone-postgres createdb -U postgres adzone_developer
    ```
 
+   If the PostgreSQL user is not allowed to create databases, use a separate
+   schema in the main database instead:
+
+   ```sql
+   CREATE SCHEMA IF NOT EXISTS developer AUTHORIZATION your_db_user;
+   ```
+
+   and set `DEVELOPER_DATABASE_URL` to the main database with
+   `?schema=developer`. The portal tables still live apart from every POS
+   table; a dedicated database remains the stronger option.
+
 2. Add the `DEVELOPER_*` values to the server's `.env` (see `.env.example`).
 3. Restart the app. The portal creates its own `DeveloperAccount`,
    `DeveloperSession` and `DeveloperLoginAttempt` tables on first boot — no

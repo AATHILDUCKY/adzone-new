@@ -242,7 +242,20 @@ function readConfig(): PortalConfig {
     const main = new URL(process.env.DATABASE_URL ?? "");
     const sameHost = target.hostname === main.hostname && (target.port || "5432") === (main.port || "5432");
     if (sameHost && target.pathname === main.pathname) {
-      return { enabled: false, reason: "Developer authentication must use a separate PostgreSQL database from the main application." };
+      const targetSchema = target.searchParams.get("schema") || "public";
+      const mainSchema = main.searchParams.get("schema") || "public";
+      if (targetSchema === mainSchema) {
+        return {
+          enabled: false,
+          reason:
+            "Developer authentication must use a separate PostgreSQL database or schema from the main application. Add ?schema=developer to DEVELOPER_DATABASE_URL or point it at a dedicated database.",
+        };
+      }
+      // A dedicated database is stronger, but a separate schema is still an
+      // isolated set of tables when the host cannot create databases.
+      console.warn(
+        `[developer-portal] using schema "${targetSchema}" in the main database. A dedicated developer database is recommended.`,
+      );
     }
   } catch {
     return { enabled: false, reason: "DEVELOPER_DATABASE_URL is not a valid PostgreSQL connection URL." };
