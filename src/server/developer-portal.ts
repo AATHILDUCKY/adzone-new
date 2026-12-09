@@ -316,6 +316,22 @@ export async function createDeveloperRouter() {
   try {
     db = developerDb = new PrismaClient({ datasources: { db: { url } } });
     await db.$connect();
+
+    // Prisma points search_path at ?schema=<name>, but PostgreSQL does not
+    // create that schema automatically. Without this, a fresh database or a
+    // newly pulled server fails with `3F000: no schema has been selected to
+    // create in`. Creating the schema is additive only: existing tables and
+    // rows are left untouched.
+    const targetSchema = new URL(url).searchParams.get("schema")?.trim();
+    if (targetSchema && targetSchema !== "public") {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(targetSchema)) {
+        throw new Error(
+          `Invalid schema name "${targetSchema}" in DEVELOPER_DATABASE_URL. Use only letters, digits and underscores.`,
+        );
+      }
+      await db.$executeRawUnsafe(`CREATE SCHEMA IF NOT EXISTS "${targetSchema}"`);
+    }
+
     await db.$executeRaw`
       CREATE TABLE IF NOT EXISTS "DeveloperAccount" (
         "username" TEXT PRIMARY KEY,
