@@ -12,6 +12,7 @@ import { ensureAdminUser } from "./bootstrap";
 import { config } from "./config";
 import { getNotificationMailStatus, sendInventoryReductionNotification } from "./mailer";
 import { prisma } from "./prisma";
+import { createDeveloperRouter } from "./developer-portal";
 import {
   ApiError,
   asArray,
@@ -1347,6 +1348,7 @@ export async function createApp() {
   const app = express();
 
   app.use(express.json({ limit: "1mb" }));
+  app.use("/api/developer", await createDeveloperRouter());
 
   app.get("/api/health", (_req, res) => {
     res.json({
@@ -3058,6 +3060,7 @@ export async function createApp() {
       }
 
       const updatedSale = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "Sale" WHERE "id" = ${orderId} FOR UPDATE`;
         const existing = await tx.sale.findUnique({
           where: { id: orderId },
           select: {

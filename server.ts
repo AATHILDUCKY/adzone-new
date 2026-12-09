@@ -1,4 +1,5 @@
 import next from "next";
+import { disconnectDeveloperDatabase } from "./src/server/developer-portal";
 import { createApp } from "./src/server/app";
 import { config } from "./src/server/config";
 import { prisma } from "./src/server/prisma";
@@ -48,6 +49,7 @@ async function startServer() {
     console.log(`Received ${signal}. Closing Adzone server...`);
     server.close(async () => {
       await prisma.$disconnect();
+      await disconnectDeveloperDatabase();
       process.exit(0);
     });
   }
@@ -68,5 +70,6 @@ startServer().catch(async (error) => {
   }
   console.error("Failed to start Adzone server", error);
   await prisma.$disconnect();
+  await disconnectDeveloperDatabase();
   process.exit(1);
 });

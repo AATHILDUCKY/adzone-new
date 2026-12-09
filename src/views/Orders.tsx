@@ -875,6 +875,8 @@ export default function Orders() {
                   <div className="mt-6 space-y-3">
                     {paymentHistory.payments.length ? paymentHistory.payments.map((payment, index) => {
                       const dueAfter = Math.max(0, Number((-payment.balanceAfter).toFixed(2)));
+                      const isCorrection = payment.method === "CORRECTION";
+                      const isReversal = payment.amount < 0;
                       return (
                         <div key={payment.id} className="flex gap-4 rounded-2xl border border-zinc-200 p-4">
                           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-sm font-bold text-blue-700">
@@ -883,12 +885,14 @@ export default function Orders() {
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                               <p className="font-bold text-zinc-900">
-                                {payment.isOpeningEntry ? "Opening payment" : "Customer payment"}
+                                {payment.isOpeningEntry ? "Opening payment" : isCorrection ? "Developer correction" : "Customer payment"}
                               </p>
-                              <p className="text-lg font-bold text-emerald-600">+ {formatCurrency(payment.amount)}</p>
+                              <p className={cn("text-lg font-bold", isReversal ? "text-red-500" : "text-emerald-600")}>
+                                {isReversal ? "−" : "+"} {formatCurrency(Math.abs(payment.amount))}
+                              </p>
                             </div>
                             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-500">
-                              <span>{payment.method}</span>
+                              <span>{isCorrection ? (isReversal ? "Receipt reversal" : "Additional receipt") : payment.method}</span>
                               <span>Received by {payment.receivedBy.name}</span>
                               <span>{new Date(payment.createdAt).toLocaleString()}</span>
                             </div>

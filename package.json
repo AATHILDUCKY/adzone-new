@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --import tsx server.ts",
-    "build": "next build",
+    "build": "prisma generate && next build",
     "start": "NODE_ENV=production node --import tsx server.ts",
     "preview": "npm run start",
     "clean": "rm -rf dist .next",
